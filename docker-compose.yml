@@ -1,0 +1,89 @@
+# Local Development Mode (Section 14 of the V2 addendum): everything here
+# runs with the Mock notification provider by default. Real Gmail/Twilio
+# credentials are never required to demo the full app — see README.md.
+#
+# Optional secrets (OPENAI_API_KEY for Chief-of-Staff chat, Gmail/Twilio
+# credentials) are read from a `.env` file in this directory via ${VAR}
+# substitution below. That file is gitignored; nothing in this compose file
+# or the images it builds contains a real secret.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: acc
+      POSTGRES_USER: acc
+      POSTGRES_PASSWORD: acc_dev_password
+    volumes:
+      - acc_postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U acc"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: ./backend
+    environment:
+      ACC_ENVIRONMENT: local
+      ACC_DATABASE_URL: postgresql+psycopg2://acc:acc_dev_password@postgres:5432/acc
+      ACC_DASHBOARD_BASE_URL: http://localhost:3000
+      ACC_NOTIFICATION_PROVIDER: mock
+      ACC_LINK_SIGNING_SECRET: ${ACC_LINK_SIGNING_SECRET:-dev-only-insecure-signing-secret}
+      ACC_ENCRYPTION_KEY: ${ACC_ENCRYPTION_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ACC_GMAIL_ENABLED: ${ACC_GMAIL_ENABLED:-false}
+      ACC_GMAIL_SENDER_ADDRESS: ${ACC_GMAIL_SENDER_ADDRESS:-}
+      ACC_GMAIL_CREDENTIALS_JSON: ${ACC_GMAIL_CREDENTIALS_JSON:-}
+      ACC_TWILIO_ENABLED: ${ACC_TWILIO_ENABLED:-false}
+      ACC_TWILIO_ACCOUNT_SID: ${ACC_TWILIO_ACCOUNT_SID:-}
+      ACC_TWILIO_AUTH_TOKEN: ${ACC_TWILIO_AUTH_TOKEN:-}
+      ACC_TWILIO_FROM_NUMBER: ${ACC_TWILIO_FROM_NUMBER:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    build: ./backend
+    command: ["python3", "-m", "app.worker"]
+    environment:
+      ACC_ENVIRONMENT: local
+      ACC_DATABASE_URL: postgresql+psycopg2://acc:acc_dev_password@postgres:5432/acc
+      ACC_NOTIFICATION_PROVIDER: mock
+      ACC_LINK_SIGNING_SECRET: ${ACC_LINK_SIGNING_SECRET:-dev-only-insecure-signing-secret}
+      ACC_ENCRYPTION_KEY: ${ACC_ENCRYPTION_KEY:-}
+      ACC_GMAIL_ENABLED: ${ACC_GMAIL_ENABLED:-false}
+      ACC_GMAIL_SENDER_ADDRESS: ${ACC_GMAIL_SENDER_ADDRESS:-}
+      ACC_GMAIL_CREDENTIALS_JSON: ${ACC_GMAIL_CREDENTIALS_JSON:-}
+      ACC_TWILIO_ENABLED: ${ACC_TWILIO_ENABLED:-false}
+      ACC_TWILIO_ACCOUNT_SID: ${ACC_TWILIO_ACCOUNT_SID:-}
+      ACC_TWILIO_AUTH_TOKEN: ${ACC_TWILIO_AUTH_TOKEN:-}
+      ACC_TWILIO_FROM_NUMBER: ${ACC_TWILIO_FROM_NUMBER:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  acc_postgres_data:

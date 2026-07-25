@@ -1,0 +1,12 @@
+{
+  "name": "Personal Agent Command Center",
+  "short_name": "Command Center",
+  "description": "Your Chief of Staff, specialist agents, approvals, and notifications in one place.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f8fa",
+  "theme_color": "#2f5bea",
+  "icons": [
+    { "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
