@@ -5,7 +5,7 @@
   --border: #e2e5ea;
   --text-primary: #14181f;
   --text-secondary: #4b5563;
-  --text-tertiary: #8a92a1;
+  --text-tertiary: #5b6472; /* 5.98:1 on white — was #8a92a1 at 3.13:1, failing WCAG AA */
   --accent: #2f5bea;
   --accent-contrast: #ffffff;
   --focus-ring: #2f5bea;
@@ -41,7 +41,7 @@
   --border: #262b33;
   --text-primary: #f1f3f6;
   --text-secondary: #b6bdc9;
-  --text-tertiary: #767f8e;
+  --text-tertiary: #7f889a; /* 4.85:1 on dark bg, 4.65:1 on elevated cards — was #767f8e at 4.28:1 on cards */
   --accent: #7ea0ff;
   --accent-contrast: #0b1020;
   --focus-ring: #7ea0ff;
@@ -72,7 +72,7 @@
     --border: #262b33;
     --text-primary: #f1f3f6;
     --text-secondary: #b6bdc9;
-    --text-tertiary: #767f8e;
+    --text-tertiary: #7f889a; /* 4.85:1 on dark bg, 4.65:1 on elevated cards — was #767f8e at 4.28:1 on cards */
     --accent: #7ea0ff;
     --accent-contrast: #0b1020;
     --focus-ring: #7ea0ff;

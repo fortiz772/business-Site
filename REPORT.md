@@ -14,7 +14,7 @@ Everything below was implemented in this session, in
 | **B** — In-app notification center, settings, digests, quiet hours, rate limits, tests | ✅ Done | |
 | **C** — Gmail provider, verified self-email destination, HTML/text templates, delivery logging, tests | ✅ Done (integration code); Gmail account not connected | Requires your own Google Cloud project + OAuth credentials to activate — see README |
 | **D** — Twilio provider, verified self-phone destination, delivery callbacks, SMS limits, redaction, tests | ✅ Done (integration code); Twilio account not connected | Requires your own Twilio account to activate |
-| **E** — Responsive PWA, premium interface, mobile approval center, installable, accessibility | ✅ Done for what's buildable/verifiable in this environment | See "Accessibility" below for what was and wasn't verified |
+| **E** — Responsive PWA, premium interface, mobile approval center, installable, accessibility | ✅ Done; automated axe-core audit passing in CI | See "Accessibility" below for what was and wasn't verified |
 | **F** — Hosted deployment config, monitoring, backup/restore docs, cost controls, security review | ✅ Documented and code-complete; not executed against a real cloud host | See "What wasn't run" below |
 
 ## What was verified, and how
@@ -79,6 +79,35 @@ those event types, so enabling SMS had no effect for e.g. `TASK_FAILED`.
 Both are fixed and covered by `test_sms_daily_limit_is_enforced` and the
 quiet-hours tests, which now pass.
 
+### CI and accessibility audit (follow-up pass)
+
+Added `.github/workflows/ci.yml`: three jobs on every push/PR — backend
+`pytest`, frontend `npm run build` (TypeScript strict mode), and an
+`@axe-core/playwright` accessibility scan of all ten nav pages tagged
+`wcag2a`/`wcag2aa`/`wcag21a`/`wcag21aa`, failing the build on any
+`serious`/`critical` violation (`frontend/tests/a11y.spec.ts`).
+
+Running that audit locally (light and dark mode, via Playwright +
+Chromium) found a real WCAG AA failure: `--text-tertiary` was `#8a92a1`
+in light mode — a 3.13:1 contrast ratio against white, below the 4.5:1
+minimum for normal text — used for every `.empty-state` and
+`.section-title` element (i.e. most secondary/tertiary text across
+Approvals, Notifications, Memory, Connections, Activity). The dark-mode
+value (`#767f8e`) also fell short against card backgrounds specifically
+(4.28:1 vs. `--bg-elevated`). Both are fixed in `app/globals.css`
+(`#5b6472` light / `#7f889a` dark, both re-verified ≥4.5:1 against every
+background token they're used on). All ten pages now pass the axe scan
+in both themes with zero serious/critical violations.
+
+`npm audit` also flagged two pre-existing high-severity advisories against
+Next.js 14.2.x (SSRF via `rewrites`, an unauthenticated internal
+Server-Function-endpoint disclosure) and the `postcss` version it bundles.
+Neither has a fix in the 14.2.x line — only in Next.js 15/16, a breaking
+major-version migration. This app doesn't configure any `rewrites` (the
+SSRF vector), but the disclosure advisory is a real, open gap; documented
+here rather than silently left out, and listed under Remaining Work rather
+than papered over with an unreviewed major upgrade.
+
 ## Limitations
 
 - **Read-side data for the five specialists is mocked.** Portfolio
@@ -99,9 +128,12 @@ quiet-hours tests, which now pass.
   OAuth flow is listed under Remaining Work.
 - **Accessibility**: semantic HTML, visible focus rings, `prefers-reduced-motion`
   support, status badges that never rely on color alone, 44px minimum
-  touch targets, and a skip-to-content link are all implemented. A full
-  automated audit (axe-core) and manual screen-reader pass were not run in
-  this session — see Remaining Work.
+  touch targets, and a skip-to-content link are all implemented. An
+  automated axe-core audit now runs in CI and locally against all ten nav
+  pages in both light and dark mode (see "CI and accessibility audit"
+  above) — zero serious/critical violations after the contrast fix. A
+  manual screen-reader pass (VoiceOver/NVDA) was not performed in this
+  session — see Remaining Work.
 - **Database migrations**: the app currently creates tables via
   `Base.metadata.create_all()` rather than versioned Alembic migrations.
   Fine for local/demo use; a hosted deployment with an existing database
@@ -109,6 +141,11 @@ quiet-hours tests, which now pass.
 - **Voice interface**: only the design/flag exists (Section 12 requires
   this to stay behind a disabled feature flag in Phase 1) — no speech
   recognition or synthesis code was written, matching the spec.
+- **Next.js 14.2.x has two open high-severity advisories** (SSRF via
+  `rewrites`, which this app doesn't use; an unauthenticated internal
+  Server-Function-endpoint disclosure, which is a real open gap) with no
+  fix available before Next.js 15/16. Upgrading is a breaking major-version
+  migration, listed under Remaining Work rather than done unreviewed.
 
 ## Costs requiring third-party accounts
 
@@ -131,11 +168,10 @@ Mock providers make every code path exercisable without any of them.
 - Real OAuth connection flows (Google, Twilio verification, Fiverr/
   LinkedIn/Freelancer) instead of the current connect-stub endpoint.
 - Live read integrations behind the five specialists' mock data.
-- Automated accessibility audit (axe-core in CI) and a manual
-  screen-reader pass.
+- A manual screen-reader pass (automated axe-core coverage is done, in CI).
 - Alembic migrations for schema changes against a live hosted database.
-- A CI pipeline running the backend test suite and frontend build on every
-  change.
+- Upgrading past Next.js 14.2.x to close the two open advisories noted
+  above, once there's time to review the v15/16 migration properly.
 - Actually executing a hosted deployment per `DEPLOYMENT.md` (the guide is
   written and the app is ready for it, but no cloud deployment was created
   in this session).

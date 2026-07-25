@@ -9,6 +9,8 @@ backend/**/__pycache__/
 frontend/node_modules/
 frontend/.next/
 frontend/out/
+frontend/test-results/
+frontend/playwright-report/
 
 # Env / secrets
 .env
