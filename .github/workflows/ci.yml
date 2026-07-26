@@ -109,6 +109,18 @@ jobs:
             echo "waiting for /ready ($i/30)..."; sleep 2
           done
           curl -sf http://localhost:8000/ready | tee /dev/stderr | grep -q '"status":"ok"'
+
+          # The frontend container has no healthcheck (Next.js has no built-in
+          # one to point at), so "Started" only means the container process
+          # began — not that next start has finished binding to the port yet.
+          # A single unretried curl here is a race that's failed in CI before
+          # (curl exit 56, connection reset) purely on timing, not a real bug.
+          for i in $(seq 1 30); do
+            if curl -sf -o /dev/null http://localhost:3000/; then
+              echo "frontend is ready"; break
+            fi
+            echo "waiting for frontend ($i/30)..."; sleep 2
+          done
           curl -sf -o /dev/null http://localhost:3000/
 
       - name: Round-trip a task through the whole stack
