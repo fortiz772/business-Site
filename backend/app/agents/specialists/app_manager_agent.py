@@ -17,6 +17,7 @@ from agents import Agent, RunContextWrapper, function_tool
 from sqlalchemy.orm import Session
 
 from app.agents.context import SpecialistContext
+from app.agents.model_config import specialist_model_kwargs
 from app.agents.permissions import require_connection
 from app.models.enums import AgentId, TaskStatus
 from app.models.task import Task
@@ -179,6 +180,7 @@ def confirm_deployment(
 
 
 app_manager_agent = Agent[SpecialistContext](
+    **specialist_model_kwargs(),
     name="App Manager Agent",
     handoff_description="Plans, builds, tests, and (with approval) deploys software projects.",
     instructions=(

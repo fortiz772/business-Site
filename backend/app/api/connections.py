@@ -1,9 +1,13 @@
 """Least-privilege connection management (Section 13).
 
-Connecting a provider here is a stub for Phase 1 (no live OAuth
-integrations are wired up — see README.md); the data model and defaults
-are real: read access on, write access off, no standing authority beyond
-`standing_authority_expires_at` unless the user explicitly extends it.
+`POST /connect` remains a manual stub for providers without a wired OAuth
+flow (Fiverr has no public third-party API at all); Google (Gmail/
+Calendar), Plaid (Portfolio), LinkedIn, and Freelancer.com (Business
+Development) below are real — see README.md "Connecting Google" /
+"Connecting Plaid" / "Connecting LinkedIn" / "Connecting Freelancer". The
+data model and defaults are real throughout: read access on, write access
+off, no standing authority beyond `standing_authority_expires_at` unless
+the user explicitly extends it.
 """
 from __future__ import annotations
 
@@ -11,11 +15,13 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user_id, get_db
+from app.config import get_settings
 from app.models.connection import ServiceConnection
 from app.models.enums import ConnectionStatus
 
@@ -32,6 +38,8 @@ def _serialize(c: ServiceConnection) -> dict:
         "write_scopes": c.write_scopes,
         "write_enabled": c.write_enabled,
         "always_allow": c.always_allow,
+        "external_account_label": c.external_account_label,
+        "is_real_connection": bool(c.encrypted_access_token),
         "last_used_at": c.last_used_at.isoformat() if c.last_used_at else None,
         "last_successful_sync_at": c.last_successful_sync_at.isoformat() if c.last_successful_sync_at else None,
         "token_expires_at": c.token_expires_at.isoformat() if c.token_expires_at else None,
@@ -119,5 +127,157 @@ def revoke(connection_id: str, db: Session = Depends(get_db), user_id: str = Dep
     conn.status = ConnectionStatus.REVOKED.value
     conn.write_enabled = False
     conn.revoked_at = datetime.utcnow()
+    # Discard stored credentials outright, not just flip a flag — a
+    # revoked connection should leave nothing usable behind.
+    conn.encrypted_access_token = None
+    conn.encrypted_refresh_token = None
     db.flush()
     return _serialize(conn)
+
+
+# ---- Real Google OAuth2 (Gmail + Calendar) -----------------------------------------------------
+
+
+@router.get("/google/authorize")
+def google_authorize(
+    agent_id: str, write: bool = False, db: Session = Depends(get_db), user_id: str = Depends(get_current_user_id)
+):
+    """Redirects to Google's real consent screen. `agent_id` must be
+    `email_agent` (Gmail) or `calendar_agent` (Calendar); `write=true`
+    requests the send/events scope on top of the default read-only scope
+    (Section 13: write is opt-in, separate from the initial connect)."""
+    from app.services.google_oauth import GoogleOAuthError, build_authorization_url
+
+    try:
+        url = build_authorization_url(user_id=user_id, agent_id=agent_id, write=write)
+    except GoogleOAuthError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return RedirectResponse(url)
+
+
+@router.get("/google/callback")
+def google_callback(code: str, state: str, db: Session = Depends(get_db)):
+    """Google redirects here after consent. user_id/agent_id come from the
+    signed `state` (see google_oauth.build_authorization_url), not from
+    anything the browser/query string could forge."""
+    from app.services.google_oauth import GoogleOAuthError, handle_callback
+
+    settings = get_settings()
+    try:
+        connection = handle_callback(db, code=code, state=state)
+    except GoogleOAuthError as exc:
+        return RedirectResponse(f"{settings.dashboard_base_url}/connections?error={exc}")
+    return RedirectResponse(f"{settings.dashboard_base_url}/connections?connected={connection.provider}")
+
+
+# ---- Real Plaid Link (Portfolio Agent) -----------------------------------------------------
+
+
+@router.post("/plaid/link-token")
+def plaid_link_token(user_id: str = Depends(get_current_user_id)):
+    """Creates a Plaid Link token for the frontend's Plaid Link widget to
+    open. Uses your own Plaid client_id/secret — see README.md 'Connecting
+    Plaid'. Free in Plaid's Sandbox environment, no real bank needed."""
+    from app.services.plaid_client import PlaidError, create_link_token
+
+    try:
+        link_token = create_link_token(user_id=user_id)
+    except PlaidError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"link_token": link_token}
+
+
+class PlaidExchangeIn(BaseModel):
+    public_token: str
+
+
+@router.post("/plaid/exchange")
+def plaid_exchange(
+    body: PlaidExchangeIn, db: Session = Depends(get_db), user_id: str = Depends(get_current_user_id)
+):
+    """Exchanges Plaid Link's public_token (returned to the frontend once
+    the user finishes connecting their institution) for a real access
+    token, stored encrypted."""
+    from app.services.plaid_client import PlaidError, exchange_public_token
+
+    try:
+        connection = exchange_public_token(
+            db, user_id=user_id, agent_id="portfolio_agent", public_token=body.public_token
+        )
+    except PlaidError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return _serialize(connection)
+
+
+# ---- Real Twilio credential verification -----------------------------------------------------
+
+
+@router.post("/twilio/verify")
+def twilio_verify():
+    """Actually calls Twilio's API to confirm ACC_TWILIO_ACCOUNT_SID/
+    ACC_TWILIO_AUTH_TOKEN/ACC_TWILIO_FROM_NUMBER are real and that the
+    from-number belongs to the account — not just that the env vars are
+    present. On-demand only (not part of the /ready poll loop, to avoid
+    hitting Twilio's API on every health check)."""
+    from app.services.twilio_verification import TwilioVerificationError, verify_credentials
+
+    try:
+        report = verify_credentials()
+    except TwilioVerificationError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"verified": True, **report}
+
+
+# ---- Real LinkedIn / Freelancer OAuth2 (Business Development Agent) -----------------------------
+
+
+@router.get("/linkedin/authorize")
+def linkedin_authorize(write: bool = False, user_id: str = Depends(get_current_user_id)):
+    """Redirects to LinkedIn's real consent screen. Read scopes only grant
+    identity (openid/profile/email); `write=true` adds w_member_social so
+    the agent can post an approved update on the member's behalf."""
+    from app.services.oauth2_generic import OAuth2Error, build_authorization_url
+
+    try:
+        url = build_authorization_url(provider="linkedin", user_id=user_id, agent_id="business_development_agent", write=write)
+    except OAuth2Error as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return RedirectResponse(url)
+
+
+@router.get("/linkedin/callback")
+def linkedin_callback(code: str, state: str, db: Session = Depends(get_db)):
+    from app.services.oauth2_generic import OAuth2Error, handle_callback
+
+    settings = get_settings()
+    try:
+        connection = handle_callback(db, provider="linkedin", code=code, state=state)
+    except OAuth2Error as exc:
+        return RedirectResponse(f"{settings.dashboard_base_url}/connections?error={exc}")
+    return RedirectResponse(f"{settings.dashboard_base_url}/connections?connected={connection.provider}")
+
+
+@router.get("/freelancer/authorize")
+def freelancer_authorize(write: bool = False, user_id: str = Depends(get_current_user_id)):
+    """Redirects to Freelancer.com's real consent screen. Read scope lets
+    the agent browse active projects (leads); `write=true` adds the
+    post_project scope needed to place a bid."""
+    from app.services.oauth2_generic import OAuth2Error, build_authorization_url
+
+    try:
+        url = build_authorization_url(provider="freelancer", user_id=user_id, agent_id="business_development_agent", write=write)
+    except OAuth2Error as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return RedirectResponse(url)
+
+
+@router.get("/freelancer/callback")
+def freelancer_callback(code: str, state: str, db: Session = Depends(get_db)):
+    from app.services.oauth2_generic import OAuth2Error, handle_callback
+
+    settings = get_settings()
+    try:
+        connection = handle_callback(db, provider="freelancer", code=code, state=state)
+    except OAuth2Error as exc:
+        return RedirectResponse(f"{settings.dashboard_base_url}/connections?error={exc}")
+    return RedirectResponse(f"{settings.dashboard_base_url}/connections?connected={connection.provider}")

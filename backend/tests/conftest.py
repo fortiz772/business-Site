@@ -40,7 +40,13 @@ def user_id() -> str:
     return "test-user-1"
 
 
-def make_connection(db_session, *, user_id: str, agent_id: str, provider: str, write_enabled: bool = False) -> ServiceConnection:
+def make_connection(
+    db_session, *, user_id: str, agent_id: str, provider: str, write_enabled: bool = False, real: bool = False
+) -> ServiceConnection:
+    """`real=True` also stores a (fake) encrypted access token, so
+    provider-calling code takes its "connected" branch instead of the
+    "not connected yet" one — pair with mocking the actual provider SDK
+    call in the test."""
     conn = ServiceConnection(
         user_id=user_id,
         owner_agent_id=agent_id,
@@ -52,4 +58,8 @@ def make_connection(db_session, *, user_id: str, agent_id: str, provider: str, w
     )
     db_session.add(conn)
     db_session.flush()
+    if real:
+        from app.services import connection_credentials
+
+        connection_credentials.store_tokens(db_session, conn, access_token="fake-test-access-token")
     return conn

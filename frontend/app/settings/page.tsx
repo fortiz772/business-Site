@@ -12,6 +12,17 @@ export default function SettingsPage() {
   const [verifyCode, setVerifyCode] = useState("");
   const [devCode, setDevCode] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [twilioStatus, setTwilioStatus] = useState<{ ok: boolean; detail: string } | null>(null);
+
+  async function verifyTwilio() {
+    setTwilioStatus(null);
+    try {
+      const report = await api.post<{ account_status: string; from_number: string }>("/connections/twilio/verify");
+      setTwilioStatus({ ok: true, detail: `Verified — account ${report.account_status}, sending from ${report.from_number}.` });
+    } catch (err) {
+      setTwilioStatus({ ok: false, detail: String(err) });
+    }
+  }
 
   function load() {
     api.get<NotificationSettingsOut>("/notifications/settings").then(setSettings);
@@ -220,6 +231,16 @@ export default function SettingsPage() {
           />
           Allow sensitive content in email notifications
         </label>
+        <div style={{ marginTop: 12 }}>
+          <button className="btn" onClick={verifyTwilio}>
+            Verify Twilio credentials
+          </button>
+          {twilioStatus && (
+            <div style={{ fontSize: 13, marginTop: 6, color: twilioStatus.ok ? "var(--status-completed)" : "var(--status-failed)" }}>
+              {twilioStatus.detail}
+            </div>
+          )}
+        </div>
       </div>
 
       <h2 className="section-title">Pause</h2>

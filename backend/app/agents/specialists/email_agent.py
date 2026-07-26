@@ -9,12 +9,16 @@ there is no tool here that sends without one.
 """
 from __future__ import annotations
 
+import base64
+from datetime import datetime
+from email.mime.text import MIMEText
 from typing import Any, Optional
 
 from agents import Agent, RunContextWrapper, function_tool
 from sqlalchemy.orm import Session
 
 from app.agents.context import SpecialistContext
+from app.agents.model_config import specialist_model_kwargs
 from app.agents.guardrails import wrap_untrusted
 from app.agents.permissions import require_connection
 from app.models.enums import AgentId
@@ -23,22 +27,45 @@ from app.services import approval_service
 AGENT_ID = AgentId.EMAIL.value
 
 
-def list_recent_emails_impl(db: Session, *, user_id: str, agent_id: str) -> dict[str, Any]:
-    require_connection(db, user_id=user_id, agent_id=agent_id, provider="gmail")
-    # MOCK DATA — Phase 1 ships without a live Gmail read integration wired
-    # to this tool (the notification system's Gmail *sending* is separate
-    # and documented in README.md). Real content would be wrapped exactly
-    # like this before being handed back to the model.
-    mock_messages = [
-        {"id": "mock-1", "from": "billing@example-vendor.test", "subject": "Invoice due", "snippet": "Please pay..."},
-    ]
-    return {
-        "messages": [
-            {**m, "subject": wrap_untrusted("email_subject", m["subject"]), "snippet": wrap_untrusted("email_snippet", m["snippet"])}
-            for m in mock_messages
-        ],
-        "source": "mock_gmail_provider",
-    }
+def list_recent_emails_impl(db: Session, *, user_id: str, agent_id: str, max_results: int = 10) -> dict[str, Any]:
+    conn = require_connection(db, user_id=user_id, agent_id=agent_id, provider="gmail")
+
+    if not conn.encrypted_access_token:
+        return {
+            "connected": False,
+            "messages": [],
+            "message": "Gmail is not connected yet — connect it from Settings > Connections.",
+        }
+
+    from googleapiclient.discovery import build
+
+    from app.services.google_client import get_credentials
+
+    service = build("gmail", "v1", credentials=get_credentials(db, conn), cache_discovery=False)
+    listing = service.users().messages().list(userId="me", maxResults=max_results, labelIds=["INBOX"]).execute()
+
+    messages = []
+    for ref in listing.get("messages", []):
+        msg = (
+            service.users()
+            .messages()
+            .get(userId="me", id=ref["id"], format="metadata", metadataHeaders=["From", "Subject"])
+            .execute()
+        )
+        headers = {h["name"]: h["value"] for h in msg.get("payload", {}).get("headers", [])}
+        messages.append(
+            {
+                "id": ref["id"],
+                "from": wrap_untrusted("email_from", headers.get("From", "")),
+                "subject": wrap_untrusted("email_subject", headers.get("Subject", "")),
+                "snippet": wrap_untrusted("email_snippet", msg.get("snippet", "")),
+            }
+        )
+
+    conn.last_used_at = datetime.utcnow()
+    conn.last_successful_sync_at = datetime.utcnow()
+    db.flush()
+    return {"connected": True, "messages": messages, "source": "gmail_api"}
 
 
 def draft_external_email_impl(
@@ -52,9 +79,12 @@ def draft_external_email_impl(
     cc: Optional[list[str]] = None,
     bcc: Optional[list[str]] = None,
 ) -> dict[str, Any]:
-    require_connection(db, user_id=user_id, agent_id=agent_id, provider="gmail")
+    conn = require_connection(db, user_id=user_id, agent_id=agent_id, provider="gmail")
     payload = {
-        "from": "user@verified-sender.example",  # resolved server-side from the verified Gmail connection, never agent-supplied
+        # Resolved server-side from the verified Gmail connection, never
+        # agent-supplied — falls back to a placeholder only if the
+        # connection predates real OAuth (no account label on file yet).
+        "from": conn.external_account_label or "(gmail account not yet connected)",
         "to": to,
         "cc": cc or [],
         "bcc": bcc or [],
@@ -73,10 +103,32 @@ def send_approved_email_impl(db: Session, *, user_id: str, agent_id: str, approv
     if not approval_service.is_executable(db, user_id=user_id, approval_id=approval_id, current_payload=approval.payload):
         return {"status": "BLOCKED", "reason": "approval_not_valid_or_expired_or_changed"}
 
-    require_connection(db, user_id=user_id, agent_id=agent_id, provider="gmail", need_write=True)
-    # MOCK send — Phase 1 stub; real sending would call the Gmail API here
-    # using the same credential path as GmailNotificationProvider.
-    return {"status": "COMPLETED", "external_provider_receipts": [{"provider": "mock_gmail_send", "message_id": f"mock-{approval_id[:8]}"}]}
+    conn = require_connection(db, user_id=user_id, agent_id=agent_id, provider="gmail", need_write=True)
+    payload = approval.payload
+
+    if not conn.encrypted_access_token:
+        return {"status": "BLOCKED", "reason": "gmail_not_connected"}
+
+    from googleapiclient.discovery import build
+
+    from app.services.google_client import get_credentials
+
+    message = MIMEText(payload["body"])
+    message["to"] = ", ".join(payload["to"])
+    if payload.get("cc"):
+        message["cc"] = ", ".join(payload["cc"])
+    message["subject"] = payload["subject"]
+    raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
+
+    service = build("gmail", "v1", credentials=get_credentials(db, conn), cache_discovery=False)
+    sent = service.users().messages().send(userId="me", body={"raw": raw}).execute()
+
+    conn.last_used_at = datetime.utcnow()
+    db.flush()
+    return {
+        "status": "COMPLETED",
+        "external_provider_receipts": [{"provider": "gmail", "message_id": sent.get("id"), "thread_id": sent.get("threadId")}],
+    }
 
 
 @function_tool(name_override="list_recent_emails")
@@ -109,6 +161,7 @@ def send_approved_email(ctx: RunContextWrapper[SpecialistContext], approval_id: 
 
 
 email_agent = Agent[SpecialistContext](
+    **specialist_model_kwargs(),
     name="Email Agent",
     handoff_description="Reads mail and drafts (never sends without approval) emails to third parties.",
     instructions=(

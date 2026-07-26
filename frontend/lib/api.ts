@@ -1,4 +1,4 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
 export class ApiError extends Error {
   status: number;
@@ -88,6 +88,8 @@ export interface ConnectionOut {
   write_scopes: string[];
   write_enabled: boolean;
   always_allow: boolean;
+  external_account_label: string | null;
+  is_real_connection: boolean;
   last_used_at: string | null;
   last_successful_sync_at: string | null;
   token_expires_at: string | null;

@@ -40,3 +40,25 @@ def verify_dashboard_reference(token: str, max_age_seconds: int | None = None) -
         raise LinkVerificationError("link_expired") from exc
     except BadSignature as exc:
         raise LinkVerificationError("link_invalid") from exc
+
+
+def _oauth_state_serializer() -> URLSafeTimedSerializer:
+    settings = get_settings()
+    return URLSafeTimedSerializer(settings.link_signing_secret, salt="acc-oauth-state")
+
+
+def sign_oauth_state(payload: dict) -> str:
+    """Signs an OAuth `state` parameter so the callback can trust
+    user_id/agent_id/etc. came from an authorize URL we issued, not from
+    whatever a third party appends to the redirect (CSRF protection for
+    the OAuth flow, separate from the dashboard-link signer above)."""
+    return _oauth_state_serializer().dumps(payload)
+
+
+def verify_oauth_state(token: str, max_age_seconds: int = 600) -> dict:
+    try:
+        return _oauth_state_serializer().loads(token, max_age=max_age_seconds)
+    except SignatureExpired as exc:
+        raise LinkVerificationError("oauth_state_expired") from exc
+    except BadSignature as exc:
+        raise LinkVerificationError("oauth_state_invalid") from exc

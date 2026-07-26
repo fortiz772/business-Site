@@ -198,24 +198,104 @@ against the real Postgres-backed API with zero failed requests. The
 the accepted, documented trade-off — Next's own optional peer dependency,
 never invoked by `next start`.
 
+### Real connections for every provider + model tiering (fourth follow-up pass)
+
+Replaced the `/connections/connect` stub as the only path to a working
+connection with real, working integrations for every provider named in
+this build — Google, Plaid, Twilio, LinkedIn, and Freelancer.com — and
+made the Chief of Staff deliberately more capable than the five
+specialists it coordinates.
+
+- **Encrypted credential storage.** `ServiceConnection` gained
+  `encrypted_access_token`/`encrypted_refresh_token`/`external_account_label`/
+  `provider_metadata` columns (Fernet-encrypted via
+  `app/security/secrets.py`, never logged or exposed to a model — Section
+  16), added via a real Alembic migration verified upgrade/downgrade/
+  upgrade against SQLite with `alembic check` showing zero drift.
+- **Google OAuth2 (Email Agent / Gmail, Calendar Agent / Calendar)** —
+  `app/services/google_oauth.py` drives a real `google-auth-oauthlib`
+  authorization-code flow with a signed, tamper-evident `state` parameter
+  (`app/security/signing.py`, a separate salt from dashboard links).
+  `list_recent_emails`/`send_approved_email`/`get_agenda` now call the
+  real Gmail/Calendar APIs and report `connected: False` honestly instead
+  of falling back to mock data when nothing is connected yet; a new
+  `apply_calendar_change` tool executes an approved reschedule/cancel via
+  the real Calendar API. Verified with `googleapiclient.discovery.build`
+  mocked at the exact SDK boundary (so the real request-building/
+  response-parsing code is what's under test) plus fail-closed tests for
+  disabled/unconfigured/tampered-state.
+- **Plaid Link (Portfolio Agent)** — `app/services/plaid_client.py` uses
+  the real `plaid-python` SDK against Plaid's free Sandbox environment;
+  `get_portfolio_summary` calls the real Investments Holdings API once
+  connected. `execute_approved_trade` was deliberately changed to *always*
+  report `BLOCKED` — Plaid has no trade-execution API at all, and once
+  the rest of the system does real integrations, a "MOCK fill" here would
+  be actively dishonest rather than merely a placeholder. Covered by a
+  dedicated test (`test_trade_execution_never_fabricates_a_fill`) so this
+  can't silently regress into a fake success.
+- **Twilio credential verification** — `app/services/
+  twilio_verification.py` calls Twilio's real API (`accounts(sid).fetch()`
+  + `incoming_phone_numbers.list()`) to confirm the configured SID/token
+  are valid *and* that the from-number actually belongs to the account,
+  not just that the env vars are non-empty. Exposed as `POST /connections/
+  twilio/verify` and a "Verify Twilio credentials" button in Settings.
+- **LinkedIn + Freelancer.com OAuth (Business Development Agent)** —
+  `app/services/oauth2_generic.py` implements a shared OAuth2
+  authorization-code flow (neither provider has an official Python SDK).
+  Freelancer's self-serve API genuinely supports both browsing active
+  projects and placing bids, so both `scan_business_leads` and an
+  approved `propose_bid_or_post` are fully real for it
+  (`app/services/freelancer_client.py`). LinkedIn's self-serve OAuth only
+  grants identity + posting (`app/services/linkedin_client.py`) — there is
+  no self-serve jobs/leads search API, so `scan_business_leads` for
+  LinkedIn reports that limitation honestly instead of fabricating a feed;
+  an approved LinkedIn action publishes a real UGC post. **Fiverr has no
+  public third-party OAuth/API at all**, so it stays clearly labeled mock
+  data (`mock_fiverr_provider`) and any approved Fiverr action reports
+  `BLOCKED` with reason `fiverr_has_no_public_api` — never a fabricated
+  submission. All fail-closed paths (disabled/unconfigured/tampered state)
+  and both real success paths (Freelancer bid, LinkedIn post) are covered
+  by mocked-HTTP-boundary tests.
+- **Model tiering.** The Chief of Staff now runs on a configurably
+  stronger model + reasoning effort than all five specialists
+  (`ACC_CHIEF_OF_STAFF_MODEL`/`ACC_SPECIALIST_MODEL`/
+  `ACC_CHIEF_OF_STAFF_REASONING_EFFORT`, default `gpt-5` @ high effort vs.
+  `gpt-5-mini`, `app/agents/model_config.py`), and its instructions were
+  rewritten to make it plan across specialists, cross-check their
+  structured results against each other, and surface conflicts rather
+  than ever acting as a sixth specialist itself. Locked in by
+  `test_model_tiering.py` so this can't silently regress to parity.
+- Frontend: the Connections page now drives real Google/Plaid/LinkedIn/
+  Freelancer OAuth redirects (a `PlaidLinkLauncher` using `react-plaid-
+  link` for Plaid's hosted widget, plain redirect links for the rest) and
+  shows each connection's real account label and whether it's backed by
+  an actual stored token vs. not yet connected.
+
+Backend test suite: 69 tests, all passing.
+
 ## Limitations
 
-- **Read-side data for the five specialists is mocked.** Portfolio
-  holdings, Gmail inbox contents, calendar events, and Fiverr/LinkedIn/
-  Freelancer leads are fixed mock payloads, clearly marked `MOCK DATA` in
-  code (`app/agents/specialists/*.py`). The connection model, permission
-  checks, and approval flow around them are real and enforced the same way
-  real integrations would be — only the data source is a stand-in.
+- **Read-side data is real once connected, with one honest exception.**
+  Portfolio holdings (Plaid), Gmail inbox contents, calendar events, and
+  Freelancer.com leads all come from real APIs once you connect your own
+  account (see README "Connecting..." sections) — they only fall back to
+  `connected: False` if nothing is connected yet, never to fabricated
+  data. LinkedIn honestly reports that it has no leads-search API to call
+  (see above). Fiverr has no public third-party API at all, so it remains
+  clearly labeled mock data (`mock_fiverr_provider`) — the one platform
+  where "real" genuinely isn't possible for a self-serve integration.
 - **Chief of Staff chat requires your own `OPENAI_API_KEY`** and was not
   exercised against a live model in this session (no key configured here).
   Everything that needed to be deterministic and testable — task
   completion, notifications, approvals, permission boundaries — is
   implemented and tested independently of any model call, by design (see
   README "Architecture").
-- **No live OAuth connection UI.** `/connections/connect` creates a
-  `ServiceConnection` row directly (a stub) rather than driving a real
-  OAuth redirect; wiring a real Google/Twilio/Fiverr/LinkedIn/Freelancer
-  OAuth flow is listed under Remaining Work.
+- **Live OAuth connection UI now exists for every provider that has one.**
+  `/connections/connect` remains only for providers with genuinely no
+  OAuth to drive (Fiverr, and Twilio which is a credential-verification
+  flow rather than OAuth); Google, Plaid, LinkedIn, and Freelancer all
+  have real `/connections/{provider}/authorize` redirects wired into the
+  Connections page (see "Real connections" follow-up pass above).
 - **Accessibility**: semantic HTML, visible focus rings, `prefers-reduced-motion`
   support, status badges that never rely on color alone, 44px minimum
   touch targets, and a skip-to-content link are all implemented. An
@@ -246,13 +326,14 @@ Mock providers make every code path exercisable without any of them.
 
 ## Remaining work
 
-- Real OAuth connection flows (Google, Twilio verification, Fiverr/
-  LinkedIn/Freelancer) instead of the current connect-stub endpoint —
-  in progress, see the "Real connections" section below.
-- Live read integrations behind the five specialists' mock data — in
-  progress alongside the OAuth flows above (Plaid for Portfolio, Gmail/
-  Calendar for Email/Calendar).
-- A manual screen-reader pass (automated axe-core coverage is done, in CI).
+- A manual screen-reader pass (automated axe-core coverage is done, in
+  CI); an automated keyboard-navigation traversal test and aria-live
+  regions for async status changes are still open (see "Strengthen
+  accessibility" in the task list).
+- Fiverr has no public third-party OAuth/API to wire up — this is a
+  platform limitation, not an implementation gap, and is documented as
+  such throughout (README "Connecting Freelancer", this report's
+  Limitations section).
 - Actually executing a hosted deployment per `DEPLOYMENT.md` (the guide is
   written and the app is ready for it, but no cloud deployment was created
   in this session).

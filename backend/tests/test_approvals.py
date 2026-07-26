@@ -73,12 +73,12 @@ def test_expired_approval_cannot_be_reused(db_session, user_id):
 def test_revoked_connection_blocks_execution(db_session, user_id):
     from app.agents.permissions import PermissionDenied, require_connection
 
-    conn = make_connection(db_session, user_id=user_id, agent_id="portfolio_agent", provider="brokerage", write_enabled=True)
+    conn = make_connection(db_session, user_id=user_id, agent_id="portfolio_agent", provider="plaid", write_enabled=True)
     conn.status = ConnectionStatus.REVOKED.value
     db_session.flush()
 
     with pytest.raises(PermissionDenied):
-        require_connection(db_session, user_id=user_id, agent_id="portfolio_agent", provider="brokerage", need_write=True)
+        require_connection(db_session, user_id=user_id, agent_id="portfolio_agent", provider="plaid", need_write=True)
 
 
 def test_high_risk_actions_cannot_be_batch_approved(db_session, user_id):
@@ -89,3 +89,22 @@ def test_high_risk_actions_cannot_be_batch_approved(db_session, user_id):
     assert approval.risk_level == "HIGH"
     with pytest.raises(ApprovalError):
         approval_service.bulk_approve_low_risk(db_session, user_id=user_id, approval_ids=[approval.id])
+
+
+def test_trade_execution_never_fabricates_a_fill(db_session, user_id):
+    """Plaid (the only real Portfolio connection in this build) cannot
+    place trades. Even a validly-approved trade must come back BLOCKED,
+    never a fake COMPLETED fill — fabricating a fill here would be exactly
+    the false-completion failure mode Section 2/19 exist to prevent."""
+    from app.agents.specialists.portfolio_agent import execute_trade_impl
+
+    make_connection(db_session, user_id=user_id, agent_id="portfolio_agent", provider="plaid", write_enabled=True)
+    approval, _link = approval_service.create_approval(
+        db_session, user_id=user_id, agent_id="portfolio_agent", action_type="stock_trade",
+        payload={"ticker": "MOCK", "side": "buy", "quantity": 1},
+    )
+    approval_service.decide(db_session, user_id=user_id, approval_id=approval.id, approve=True, reauthenticated=True)
+
+    result = execute_trade_impl(db_session, user_id=user_id, agent_id="portfolio_agent", approval_id=approval.id)
+    assert result["status"] == "BLOCKED"
+    assert "external_provider_receipts" not in result
