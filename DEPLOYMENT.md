@@ -29,10 +29,15 @@ Railway, a single VM with Docker, ECS, etc.).
 3. **Build and push images** for `backend/Dockerfile` and
    `frontend/Dockerfile` (set `NEXT_PUBLIC_API_BASE_URL` to the real public
    API URL as a build arg for the frontend image).
-4. **Run three services**: `api` (`uvicorn app.main:app --host 0.0.0.0 --port 8000`),
-   `worker` (`python3 -m app.worker`), `frontend` (`npm run start`). All
-   three need the database URL; `api`/`worker` additionally need whichever
-   of the optional secrets above are configured.
+4. **Run migrations, then three services.** Run `alembic upgrade head`
+   once per deploy (as a release step / one-off job — most hosts have a
+   "pre-deploy command" or "release phase" hook for exactly this) before
+   starting `api`. Then run `api` (`uvicorn app.main:app --host 0.0.0.0
+   --port 8000`), `worker` (`python3 -m app.worker`), `frontend` (`npm run
+   start`). All three need the database URL; `api`/`worker` additionally
+   need whichever of the optional secrets above are configured. See
+   README.md "Migrations" for how this is wired locally in Docker Compose
+   (a `migrate` one-off service `api`/`worker` depend on).
 5. **Put TLS in front of `api` and `frontend`** — most hosts do this
    automatically when you attach a domain.
 6. **Point health checks** at `GET /health` (liveness) and `GET /ready`

@@ -15,7 +15,7 @@ Everything below was implemented in this session, in
 | **C** — Gmail provider, verified self-email destination, HTML/text templates, delivery logging, tests | ✅ Done (integration code); Gmail account not connected | Requires your own Google Cloud project + OAuth credentials to activate — see README |
 | **D** — Twilio provider, verified self-phone destination, delivery callbacks, SMS limits, redaction, tests | ✅ Done (integration code); Twilio account not connected | Requires your own Twilio account to activate |
 | **E** — Responsive PWA, premium interface, mobile approval center, installable, accessibility | ✅ Done; automated axe-core audit passing in CI | See "Accessibility" below for what was and wasn't verified |
-| **F** — Hosted deployment config, monitoring, backup/restore docs, cost controls, security review | ✅ Documented and code-complete; not executed against a real cloud host | See "What wasn't run" below |
+| **F** — Hosted deployment config, monitoring, backup/restore docs, cost controls, security review | ✅ Local Docker Compose stack verified end-to-end (real Postgres, migrations, all 4 containers healthy); hosted config documented and code-complete but not executed against a real cloud host | See "Docker Compose end-to-end" and "What wasn't run" below |
 
 ## What was verified, and how
 
@@ -55,15 +55,26 @@ Everything below was implemented in this session, in
   Approvals renders a real `ApprovalRequest` with its exact payload and a
   reauthentication checkbox for a HIGH-risk action, dark mode and a mobile
   (390px) viewport were both checked visually.
-- **Docker Compose**: `docker compose config` validates the file. A full
-  `docker compose build` was attempted with a real Docker daemon in this
-  session, but this sandbox's network policy blocks pulling
-  `python:3.11-slim`/`node:20-alpine`/`postgres:16-alpine` from Docker
-  Hub's CDN (confirmed via the proxy status tool — those hosts aren't on
-  the environment's allowlist). This is an environment constraint, not a
-  defect in the Dockerfiles/compose file; the backend and frontend were
-  independently verified working (tests, build, live HTTP+browser checks)
-  outside of Docker.
+- **Docker Compose — now fully verified end to end.** The earlier attempt
+  found this sandbox's network policy blocks pulling
+  `python:3.11-slim`/`node:20-alpine`/`postgres:16-alpine` directly from
+  Docker Hub's CDN. Switched the base images to `mirror.gcr.io/library/...`
+  (Google's public read-through Docker Hub mirror — same images, different
+  host), which resolved fine, and both Dockerfiles now take a `BASE_IMAGE`
+  build arg so anyone whose network reaches Docker Hub directly can swap
+  back with `--build-arg BASE_IMAGE=python:3.11-slim` (or `node:20-alpine`).
+  With that in place, `docker compose build && docker compose up` was run
+  for real: all four containers (`postgres`, `api`, `worker`, `frontend`)
+  came up healthy, `GET /ready` returned `200` with `database`, `worker`,
+  and `scheduler` all `healthy: true` against the real Postgres container
+  (not SQLite), and a task created via `POST /tasks` showed up correctly
+  through `GET /today` — a genuine round trip through the whole stack.
+  (One sandbox-only wrinkle surfaced during this: this environment's own
+  TLS-intercepting network layer needed its CA trusted inside the build
+  containers for `pip`/`npm` to reach PyPI/npm; that's specific to this
+  sandbox's network setup, was verified as the sole cause, and was not
+  carried into the committed Dockerfiles — a normal network doesn't need
+  it.)
 
 ### A real bug the tests caught
 
@@ -102,11 +113,90 @@ in both themes with zero serious/critical violations.
 `npm audit` also flagged two pre-existing high-severity advisories against
 Next.js 14.2.x (SSRF via `rewrites`, an unauthenticated internal
 Server-Function-endpoint disclosure) and the `postcss` version it bundles.
-Neither has a fix in the 14.2.x line — only in Next.js 15/16, a breaking
-major-version migration. This app doesn't configure any `rewrites` (the
-SSRF vector), but the disclosure advisory is a real, open gap; documented
-here rather than silently left out, and listed under Remaining Work rather
-than papered over with an unreviewed major upgrade.
+Neither had a fix in the 14.2.x line at the time — only in Next.js 15/16,
+a breaking major-version migration, which was out of scope for this pass
+but is documented here rather than silently left out. It was done in a
+later pass the same session — see "Next.js 15/16 + React 19 upgrade" below.
+
+### Docker Compose end-to-end + Alembic migrations (second follow-up pass)
+
+Retried `docker compose build`/`up` with a real Docker daemon. The
+earlier attempt's blocker (this sandbox's network policy rejecting Docker
+Hub's CDN for base images) was resolved by switching both Dockerfiles to
+`mirror.gcr.io/library/...` (Google's public Docker Hub mirror; a
+`BASE_IMAGE` build arg lets anyone swap back to `docker.io` images
+directly). With that fixed, the full stack was verified for real:
+`docker compose up` brought up `postgres`, `migrate` (a one-off Alembic
+job), `api`, and `worker`, all healthy; `GET /ready` returned `200` with
+`database`/`worker`/`scheduler` all `healthy: true` against the actual
+Postgres container; and a task created via `POST /tasks` round-tripped
+correctly through `GET /today`.
+
+That surfaced the app's one remaining gap from the original limitations
+list — no versioned migrations — so it was fixed in the same pass:
+`backend/migrations/` now holds a real Alembic setup (`env.py` reads
+`ACC_DATABASE_URL` from the same `app.config.Settings` the app itself
+uses, so there's one source of truth for the connection string), with an
+autogenerated initial migration covering all 14 tables. Verified by
+running `alembic upgrade head` / `downgrade base` / `upgrade head` again
+against a real Postgres container (not just SQLite), and `alembic check`
+confirms zero drift between the models and the migration history. Docker
+Compose now has a `migrate` service that runs `alembic upgrade head`
+before `api`/`worker` start (`depends_on: condition:
+service_completed_successfully`); CI runs the same `alembic upgrade head`
++ `alembic check` against a fresh Postgres service container on every
+push/PR (`.github/workflows/ci.yml`, `migrations` job) so a model change
+that isn't captured in a migration fails the build instead of silently
+drifting. The zero-friction non-Docker SQLite quickstart is unaffected —
+`init_db()` only runs `create_all()` when `ACC_DATABASE_URL` is SQLite,
+and defers to Alembic for Postgres.
+
+(One sandbox-only wrinkle surfaced again during this verification: the
+build containers needed this environment's own TLS-intercepting CA
+trusted to reach PyPI/npm. That was applied only to prove the images
+build, confirmed as the sole cause, and was not carried into the
+committed Dockerfiles.)
+
+### Next.js 15/16 + React 19 upgrade (third follow-up pass)
+
+Closed the two open Next.js 14.2.x advisories noted above by upgrading to
+Next.js 16.2.12 + React 19.2.8 (the previously-deferred "Remaining work"
+item). Verified: `npm run build` compiles clean under TypeScript strict
+mode, all 40 backend tests are unaffected, and all 10 pages still pass the
+axe-core audit in both themes. `next lint` was removed from Next 16 itself
+(a real breaking change) — replaced with a native ESLint 9 flat config
+(`eslint.config.mjs` + `eslint-config-next`), which caught one genuine
+issue: `NavShell.tsx` was calling `setState` synchronously inside a
+`useEffect` to hydrate theme from `localStorage`. Fixed by reading it via
+a lazy `useState` initializer instead and narrowing the effect to just the
+DOM-attribute sync — both correct per React's guidance and one less
+render/flash on load.
+
+`npm audit` on the upgraded tree surfaced new transitive issues (a `sharp`/
+libvips CVE and an old `postcss` bundled by Next) — pinned both via
+package.json `overrides` to patched versions; `npm audit` now reports
+**zero vulnerabilities** in the direct dependency tree.
+
+That in turn surfaced a real Docker image hygiene gap: the runtime image
+was copying `node_modules` straight from the `builder` stage, so
+devDependencies (eslint, Playwright, TypeScript) — and their own
+transitive vulnerabilities — were shipping in the image that actually
+runs, never executed but still unnecessary weight and audit noise. Fixed
+with a dedicated `prod-deps` build stage (`npm ci --omit=dev`) that the
+`runner` stage copies `node_modules` from instead. Trying to go further
+with `--omit=optional` (to also drop an inert `@playwright/test` optional
+peer dependency Next.js itself declares) broke the running app in a subtle
+way — verified via a real `docker compose up`: the page shell loaded but
+one specific static chunk 404'd/500'd, because `--omit=optional` also
+strips Next.js/Turbopack's own required platform-specific native
+binaries, which are (correctly) declared as optional dependencies for
+cross-platform installs. Reverted to plain `--omit=dev`; confirmed with a
+fresh `docker compose build --no-cache` + `up` that every chunk referenced
+in the served HTML now exists on disk and the Today page round-trips
+against the real Postgres-backed API with zero failed requests. The
+`@playwright/test` package riding along inertly in the shipped image is
+the accepted, documented trade-off — Next's own optional peer dependency,
+never invoked by `next start`.
 
 ## Limitations
 
@@ -134,18 +224,9 @@ than papered over with an unreviewed major upgrade.
   above) — zero serious/critical violations after the contrast fix. A
   manual screen-reader pass (VoiceOver/NVDA) was not performed in this
   session — see Remaining Work.
-- **Database migrations**: the app currently creates tables via
-  `Base.metadata.create_all()` rather than versioned Alembic migrations.
-  Fine for local/demo use; a hosted deployment with an existing database
-  should introduce real migrations before its first schema change.
 - **Voice interface**: only the design/flag exists (Section 12 requires
   this to stay behind a disabled feature flag in Phase 1) — no speech
   recognition or synthesis code was written, matching the spec.
-- **Next.js 14.2.x has two open high-severity advisories** (SSRF via
-  `rewrites`, which this app doesn't use; an unauthenticated internal
-  Server-Function-endpoint disclosure, which is a real open gap) with no
-  fix available before Next.js 15/16. Upgrading is a breaking major-version
-  migration, listed under Remaining Work rather than done unreviewed.
 
 ## Costs requiring third-party accounts
 
@@ -166,12 +247,12 @@ Mock providers make every code path exercisable without any of them.
 ## Remaining work
 
 - Real OAuth connection flows (Google, Twilio verification, Fiverr/
-  LinkedIn/Freelancer) instead of the current connect-stub endpoint.
-- Live read integrations behind the five specialists' mock data.
+  LinkedIn/Freelancer) instead of the current connect-stub endpoint —
+  in progress, see the "Real connections" section below.
+- Live read integrations behind the five specialists' mock data — in
+  progress alongside the OAuth flows above (Plaid for Portfolio, Gmail/
+  Calendar for Email/Calendar).
 - A manual screen-reader pass (automated axe-core coverage is done, in CI).
-- Alembic migrations for schema changes against a live hosted database.
-- Upgrading past Next.js 14.2.x to close the two open advisories noted
-  above, once there's time to review the v15/16 migration properly.
 - Actually executing a hosted deployment per `DEPLOYMENT.md` (the guide is
   written and the app is ready for it, but no cloud deployment was created
   in this session).

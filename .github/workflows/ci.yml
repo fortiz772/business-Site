@@ -28,6 +28,44 @@ jobs:
           ACC_ENVIRONMENT: test
         run: python3 -m pytest -q
 
+  migrations:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: acc
+          POSTGRES_USER: acc
+          POSTGRES_PASSWORD: acc_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U acc"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Apply migrations, then verify autogenerate finds no drift
+        env:
+          ACC_DATABASE_URL: postgresql+psycopg2://acc:acc_ci_password@localhost:5432/acc
+        run: |
+          alembic upgrade head
+          alembic check
+
   frontend-build:
     runs-on: ubuntu-latest
     defaults:
@@ -45,8 +83,49 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Lint
+        run: npm run lint
+
       - name: Type-check and build
         run: npm run build
+
+  docker-compose-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build all images
+        run: docker compose build
+
+      - name: Start the stack
+        run: docker compose up -d
+
+      - name: Wait for /ready and verify the full stack is healthy
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8000/ready | grep -q '"status":"ok"'; then
+              echo "API is ready"; break
+            fi
+            echo "waiting for /ready ($i/30)..."; sleep 2
+          done
+          curl -sf http://localhost:8000/ready | tee /dev/stderr | grep -q '"status":"ok"'
+          curl -sf -o /dev/null http://localhost:3000/
+
+      - name: Round-trip a task through the whole stack
+        run: |
+          curl -sf -X POST http://localhost:8000/tasks \
+            -H "Content-Type: application/json" \
+            -d '{"agent_id":"app_manager_agent","requested_objective":"CI smoke test","acceptance_criteria":["works"]}' \
+            | tee /dev/stderr | grep -q '"status":"QUEUED"'
+          curl -sf http://localhost:8000/today | grep -q "CI smoke test"
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
 
   accessibility-audit:
     runs-on: ubuntu-latest

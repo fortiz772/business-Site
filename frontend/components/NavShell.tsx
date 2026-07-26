@@ -20,16 +20,21 @@ const NAV_ITEMS = [
 
 export function NavShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const [theme, setTheme] = useState<"light" | "dark" | null>(null);
+  const [theme, setTheme] = useState<"light" | "dark" | null>(() => {
+    if (typeof window === "undefined") return null;
+    const stored = window.localStorage.getItem("acc-theme");
+    return stored === "light" || stored === "dark" ? stored : null;
+  });
   const [busy, setBusy] = useState(false);
 
+  // Synchronizes the DOM attribute with theme state (an external system,
+  // not a state derivation) — the initial value itself is read lazily in
+  // useState above so there's no separate "hydrate from localStorage" effect.
   useEffect(() => {
-    const stored = typeof window !== "undefined" ? window.localStorage.getItem("acc-theme") : null;
-    if (stored === "light" || stored === "dark") {
-      setTheme(stored);
-      document.documentElement.setAttribute("data-theme", stored);
+    if (theme) {
+      document.documentElement.setAttribute("data-theme", theme);
     }
-  }, []);
+  }, [theme]);
 
   function toggleTheme() {
     const next = theme === "dark" ? "light" : "dark";

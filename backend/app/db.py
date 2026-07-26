@@ -26,9 +26,17 @@ class Base(DeclarativeBase):
 
 
 def init_db() -> None:
+    """Create tables for the zero-friction SQLite quickstart only.
+
+    Postgres deployments (Docker Compose, hosted) are schema-managed by
+    Alembic (`alembic upgrade head` — see backend/migrations/) instead, so
+    this never runs `create_all` against Postgres and silently mask a
+    missing/failed migration.
+    """
     from app import models  # noqa: F401  (ensure models are registered)
 
-    Base.metadata.create_all(bind=engine)
+    if settings.database_url.startswith("sqlite"):
+        Base.metadata.create_all(bind=engine)
 
 
 def get_session() -> Iterator[Session]:

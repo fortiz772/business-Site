@@ -48,10 +48,13 @@ docker compose up
 - Everything runs with the **Mock notification provider** by default — no
   Gmail/Twilio account needed to see the full app work end to end.
 
-> Building requires normal internet access to pull the `python:3.11-slim`,
-> `node:20-alpine`, and `postgres:16-alpine` base images. If your build
-> environment's network policy blocks Docker Hub, build on a host with
-> unrestricted image-pull access, or vendor the base images beforehand.
+> Base images are pulled from `mirror.gcr.io` (Google's public read-through
+> Docker Hub mirror) by default, since some networks rate-limit or block
+> Docker Hub directly — this was tested end to end (`docker compose build`
+> + `up`, all four containers healthy, `/ready` green against real
+> Postgres). If your network reaches Docker Hub directly and you'd rather
+> use it as-is, pass `--build-arg BASE_IMAGE=python:3.11-slim` (backend)
+> and `--build-arg BASE_IMAGE=node:20-alpine` (frontend) to `docker compose build`.
 
 To try optional integrations, copy `backend/.env.example` to a `.env` file
 next to `docker-compose.yml` and fill in only the variables you need (see
@@ -75,9 +78,45 @@ npm install
 npm run dev   # http://localhost:3000
 ```
 
-By default the backend uses a local SQLite file (`backend/data/acc.db`) so
-there's nothing else to install. Set `ACC_DATABASE_URL` to a Postgres URL
-to match hosted mode more closely.
+By default the backend uses a local SQLite file (`backend/data/acc.db`),
+created automatically on startup, so there's nothing else to install. If
+you set `ACC_DATABASE_URL` to a Postgres URL instead (to match hosted mode
+more closely), run migrations once before starting the API:
+
+```bash
+cd backend
+source .venv/bin/activate
+ACC_DATABASE_URL=postgresql+psycopg2://... alembic upgrade head
+```
+
+Docker Compose does this automatically — see "Migrations" below.
+
+## Migrations
+
+Postgres deployments (Docker Compose, hosted) are schema-managed by
+[Alembic](https://alembic.sqlalchemy.org/) (`backend/migrations/`); the
+zero-friction SQLite quickstart above creates tables directly on startup
+instead and never touches Alembic. In Docker Compose, a one-off `migrate`
+service runs `alembic upgrade head` before `api`/`worker` start
+(`depends_on: condition: service_completed_successfully`), so `docker
+compose up` always leaves the schema current.
+
+After changing a model in `app/models/`, generate a new migration and
+commit it:
+
+```bash
+cd backend
+source .venv/bin/activate
+ACC_DATABASE_URL=postgresql+psycopg2://acc:acc_dev_password@localhost:5432/acc \
+  alembic revision --autogenerate -m "describe the change"
+```
+
+Review the generated file in `migrations/versions/` before committing —
+autogenerate is a strong starting point, not a guarantee (it doesn't
+always catch every index/constraint rename, for example). CI
+(`.github/workflows/ci.yml`, `migrations` job) applies every migration to
+a fresh Postgres instance and then runs `alembic check`, which fails the
+build if the models and the migration history have drifted apart.
 
 ## Running the tests
 

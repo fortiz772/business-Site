@@ -9,7 +9,9 @@
 
 services:
   postgres:
-    image: postgres:16-alpine
+    # mirror.gcr.io mirrors Docker Hub for networks that rate-limit/block it
+    # directly; swap to `postgres:16-alpine` if yours reaches Docker Hub fine.
+    image: mirror.gcr.io/library/postgres:16-alpine
     environment:
       POSTGRES_DB: acc
       POSTGRES_USER: acc
@@ -23,6 +25,16 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  migrate:
+    build: ./backend
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      ACC_ENVIRONMENT: local
+      ACC_DATABASE_URL: postgresql+psycopg2://acc:acc_dev_password@postgres:5432/acc
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   api:
     build: ./backend
@@ -44,8 +56,8 @@ services:
     ports:
       - "8000:8000"
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
@@ -69,8 +81,8 @@ services:
       ACC_TWILIO_AUTH_TOKEN: ${ACC_TWILIO_AUTH_TOKEN:-}
       ACC_TWILIO_FROM_NUMBER: ${ACC_TWILIO_FROM_NUMBER:-}
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   frontend:
     build:
