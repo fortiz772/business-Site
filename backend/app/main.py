@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import activity, approvals, chief_of_staff, connections, health, notifications, tasks, today, usage
+from app.config import get_settings
 from app.db import init_db
 
 
@@ -19,7 +20,7 @@ app = FastAPI(title="Personal Agent Command Center API", version="2.0.0", lifesp
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=get_settings().cors_allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

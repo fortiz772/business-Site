@@ -43,6 +43,7 @@ services:
       ACC_DATABASE_URL: postgresql+psycopg2://acc:acc_dev_password@postgres:5432/acc
       ACC_DASHBOARD_BASE_URL: http://localhost:3000
       ACC_API_BASE_URL: http://localhost:8000
+      ACC_EXTRA_CORS_ORIGINS: ${ACC_EXTRA_CORS_ORIGINS:-}
       ACC_NOTIFICATION_PROVIDER: mock
       ACC_LINK_SIGNING_SECRET: ${ACC_LINK_SIGNING_SECRET:-dev-only-insecure-signing-secret}
       ACC_ENCRYPTION_KEY: ${ACC_ENCRYPTION_KEY:-}

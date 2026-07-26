@@ -51,6 +51,41 @@ Railway, a single VM with Docker, ECS, etc.).
    `app.agents.chief_of_staff.create_daily_brief_impl` for each configured
    time in `NotificationSettings`.
 
+### Deploying the frontend to Netlify (backend elsewhere)
+
+Netlify is a good fit for the frontend specifically — it doesn't run
+persistent processes, so `api` (FastAPI), `worker` (the notification poll
+loop), and Postgres still need one of the hosts above (Fly.io, Render,
+Railway, a VM, etc.). This is a two-host split, not a Netlify-only
+deployment.
+
+1. **Deploy the backend first** (`api` + `worker` + Postgres) to whichever
+   host you picked, following the steps above, and note its public HTTPS
+   URL (e.g. `https://acc-api.example.com`).
+2. **Connect the frontend on Netlify**: from the Netlify dashboard, "Add
+   new site" → "Import an existing project" → point it at this repo with
+   **Base directory** set to `frontend`. Netlify auto-detects Next.js via
+   `@netlify/plugin-nextjs` (declared in `frontend/netlify.toml` in this
+   repo — no manual build configuration needed).
+3. **Set the frontend's env var** in Netlify's site settings:
+   `NEXT_PUBLIC_API_BASE_URL=https://acc-api.example.com` (your backend's
+   real URL from step 1). This is a build-time value baked into the
+   bundle — changing it requires a redeploy, not just a restart.
+4. **Point the backend back at the frontend.** On the backend host, set
+   `ACC_DASHBOARD_BASE_URL` to your Netlify production URL (Netlify gives
+   you something like `https://your-site.netlify.app`, or your custom
+   domain) — this is what OAuth callbacks and notification links redirect
+   to. If you also want Netlify's deploy-preview URLs to work against the
+   same backend, add them to `ACC_EXTRA_CORS_ORIGINS` (comma-separated;
+   see `.env.example`) — CORS otherwise only allows `ACC_DASHBOARD_BASE_URL`
+   and will silently reject requests from any other origin, which shows
+   up as a generic "Failed to fetch" in the browser, not a clear error.
+5. **Update each provider's OAuth redirect URI** (Google Cloud Console,
+   LinkedIn app, Freelancer.com app) to point at your real backend's
+   `/connections/{provider}/callback` — these were previously
+   `http://localhost:8000/...` for local dev and won't work against a
+   hosted backend until updated.
+
 ### Why the worker must be continuous
 
 The worker (`app/worker.py`) is what actually dispatches queued

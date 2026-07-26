@@ -42,6 +42,16 @@ class Settings(BaseSettings):
     # Base URL of this API itself, used to build OAuth redirect URIs that
     # must point back to our own /connections/*/callback endpoints.
     api_base_url: str = "http://localhost:8000"
+    # Extra CORS-allowed origins beyond dashboard_base_url, comma-separated
+    # (e.g. a Netlify preview URL alongside the production one). Hosted
+    # deployments where the frontend and backend live on different domains
+    # need this set — see README.md "Deploying".
+    extra_cors_origins: str = ""
+
+    @property
+    def cors_allowed_origins(self) -> list[str]:
+        extra = [origin.strip() for origin in self.extra_cors_origins.split(",") if origin.strip()]
+        return [self.dashboard_base_url, *extra]
 
     # --- Real connection providers (Section: "Make sure I'm able to
     # connect to everything"). Each is disabled until you register your
