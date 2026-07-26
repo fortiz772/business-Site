@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { StatusRegion } from "@/components/StatusRegion";
 
 interface RuleOut {
   id: string;
@@ -13,6 +14,7 @@ interface RuleOut {
 export default function MemoryPage() {
   const [rules, setRules] = useState<RuleOut[] | null>(null);
   const [feedback, setFeedback] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
 
   function load() {
     api.get<RuleOut[]>("/notifications/preferences").then(setRules).catch(() => setRules([]));
@@ -25,16 +27,21 @@ export default function MemoryPage() {
     if (!feedback.trim()) return;
     await api.post("/notifications/preferences/propose", { feedback_text: feedback });
     setFeedback("");
+    setMessage("Rule proposed — confirm it below to activate.");
     load();
   }
 
   async function confirm(id: string) {
     await api.post(`/notifications/preferences/${id}/confirm`, {});
+    setMessage("Rule confirmed and active.");
     load();
   }
 
+  const STATUS_LABELS: Record<string, string> = { PAUSED: "paused", ACTIVE: "resumed", DELETED: "deleted" };
+
   async function setStatus(id: string, status: string) {
     await api.patch(`/notifications/preferences/${id}`, { status });
+    setMessage(`Rule ${STATUS_LABELS[status] || status.toLowerCase()}.`);
     load();
   }
 
@@ -49,6 +56,8 @@ export default function MemoryPage() {
           </p>
         </div>
       </div>
+
+      <StatusRegion message={message} />
 
       <form onSubmit={propose} style={{ display: "flex", gap: 8, marginBottom: 20 }}>
         <input

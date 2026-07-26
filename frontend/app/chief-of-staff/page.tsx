@@ -47,7 +47,7 @@ export default function ChiefOfStaffPage() {
         </div>
       </div>
 
-      <div className="card" style={{ minHeight: 240 }}>
+      <div className="card" style={{ minHeight: 240 }} aria-live="polite" aria-relevant="additions">
         {turns.length === 0 && <div className="empty-state">Ask about your day, e.g. &quot;What needs my approval?&quot;</div>}
         {turns.map((t, i) => (
           <div key={i} className="list-item" style={{ alignItems: "flex-start" }}>
@@ -58,7 +58,7 @@ export default function ChiefOfStaffPage() {
           </div>
         ))}
         {error && (
-          <div className="card" style={{ borderColor: "var(--status-blocked)", marginTop: 12 }}>
+          <div role="alert" aria-live="assertive" className="card" style={{ borderColor: "var(--status-blocked)", marginTop: 12 }}>
             {error}
           </div>
         )}

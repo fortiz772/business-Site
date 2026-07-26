@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api, DestinationOut, NotificationSettingsOut } from "@/lib/api";
+import { StatusRegion } from "@/components/StatusRegion";
 
 export default function SettingsPage() {
   const [settings, setSettings] = useState<NotificationSettingsOut | null>(null);
@@ -66,11 +67,13 @@ export default function SettingsPage() {
 
   async function revoke(id: string) {
     await api.post(`/notifications/destinations/${id}/revoke`);
+    setMessage("Destination revoked.");
     load();
   }
 
   async function del(id: string) {
     await api.del(`/notifications/destinations/${id}`);
+    setMessage("Destination deleted.");
     load();
   }
 
@@ -85,7 +88,7 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {message && <div className="card" style={{ marginBottom: 16 }}>{message}</div>}
+      <StatusRegion message={message} />
 
       <h2 className="section-title">Destinations</h2>
       <div className="card">
@@ -236,7 +239,11 @@ export default function SettingsPage() {
             Verify Twilio credentials
           </button>
           {twilioStatus && (
-            <div style={{ fontSize: 13, marginTop: 6, color: twilioStatus.ok ? "var(--status-completed)" : "var(--status-failed)" }}>
+            <div
+              role={twilioStatus.ok ? "status" : "alert"}
+              aria-live={twilioStatus.ok ? "polite" : "assertive"}
+              style={{ fontSize: 13, marginTop: 6, color: twilioStatus.ok ? "var(--status-completed)" : "var(--status-failed)" }}
+            >
               {twilioStatus.detail}
             </div>
           )}

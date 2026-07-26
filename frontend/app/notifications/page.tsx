@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, InboxItem } from "@/lib/api";
 import { SeverityTag } from "@/components/StatusBadge";
+import { StatusRegion } from "@/components/StatusRegion";
 
 interface DeliveryRow {
   delivery_id: string;
@@ -17,6 +18,7 @@ interface DeliveryRow {
 export default function NotificationsPage() {
   const [inbox, setInbox] = useState<InboxItem[] | null>(null);
   const [deliveries, setDeliveries] = useState<DeliveryRow[] | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
 
   function load() {
     api.get<InboxItem[]>("/notifications/inbox").then(setInbox).catch(() => setInbox([]));
@@ -27,6 +29,7 @@ export default function NotificationsPage() {
 
   async function retry(id: string) {
     await api.post(`/notifications/deliveries/${id}/retry`);
+    setMessage("Retry queued.");
     load();
   }
 
@@ -38,6 +41,8 @@ export default function NotificationsPage() {
           <p className="page-subtitle">Your in-app inbox and delivery history across every channel.</p>
         </div>
       </div>
+
+      <StatusRegion message={message} />
 
       <h2 className="section-title">Inbox</h2>
       <div className="card">

@@ -273,6 +273,52 @@ specialists it coordinates.
 
 Backend test suite: 69 tests, all passing.
 
+### Keyboard navigation + aria-live (fifth follow-up pass)
+
+The axe-core audit checks static markup but doesn't drive a keyboard, so
+it couldn't have caught two real, separate bugs found while adding an
+automated keyboard-traversal test:
+
+- **The skip link didn't actually move keyboard focus.** `<a
+  href="#main-content">` scrolled the viewport to `<main>` but left focus
+  behind on the link itself — Chromium (unlike Firefox) doesn't move focus
+  to a hash-navigation target just because it exists, even with
+  `tabIndex={-1}` added. A keyboard-only user activating the skip link
+  got no benefit at all: the next Tab press still continued from inside
+  the nav. Fixed with an explicit `onClick` handler on the skip link
+  that calls `.focus()` on `#main-content` directly, which works
+  identically across browsers instead of relying on unreliable native
+  fragment-focus behavior.
+- **Several async actions with no accessible confirmation.** Retrying a
+  failed notification delivery, confirming/pausing/deleting a learned
+  preference rule, and pausing all notifications from the sidebar all
+  silently re-rendered their list with no status message at all — not
+  just missing an `aria-live` region, but missing *any* feedback, sighted
+  or not. Added a small shared `<StatusRegion>` component (`role="status"`
+  / `aria-live="polite"`, or `role="alert"` / `aria-live="assertive"` for
+  errors) and wired a status message into every one of those actions,
+  plus the Approvals decide flow, Settings destination revoke/delete and
+  Twilio verification, and the Connections pause/reauthorize/revoke
+  actions and OAuth redirect banners, all of which already had a message
+  on screen but weren't marked up as a live region for screen readers.
+  The Chief-of-Staff chat log itself also got `aria-live="polite"` so a
+  new reply is announced without the user having to notice new text
+  appearing.
+
+New `frontend/tests/keyboard-nav.spec.ts` (runs alongside the axe-core
+suite in the same CI job and locally via `npm run test:a11y`): verifies
+the skip link now really moves focus, and Tab-traverses all ten pages
+checking for a keyboard trap (the same focusable element re-focused
+without ever advancing) and that every focused element has a visible
+focus indicator (non-`none` outline or box-shadow). All 21 Playwright
+tests (10 axe-core + 11 keyboard-nav) pass against a real production
+build (`npm run build && npm run start`).
+
+**Still open**: a manual screen-reader pass (VoiceOver/NVDA) — automated
+tooling can check for the presence of live regions and focus management,
+but not whether what gets announced actually reads well out loud. Listed
+under Remaining Work.
+
 ## Limitations
 
 - **Read-side data is real once connected, with one honest exception.**
@@ -298,12 +344,15 @@ Backend test suite: 69 tests, all passing.
   Connections page (see "Real connections" follow-up pass above).
 - **Accessibility**: semantic HTML, visible focus rings, `prefers-reduced-motion`
   support, status badges that never rely on color alone, 44px minimum
-  touch targets, and a skip-to-content link are all implemented. An
-  automated axe-core audit now runs in CI and locally against all ten nav
-  pages in both light and dark mode (see "CI and accessibility audit"
-  above) — zero serious/critical violations after the contrast fix. A
-  manual screen-reader pass (VoiceOver/NVDA) was not performed in this
-  session — see Remaining Work.
+  touch targets, and a skip-to-content link that now genuinely moves
+  keyboard focus (not just scroll position) are all implemented. Automated
+  coverage runs in CI and locally against all ten nav pages in both light
+  and dark mode: axe-core (zero serious/critical violations) plus a
+  keyboard-traversal test (no keyboard traps, every focused element has a
+  visible indicator) and `aria-live` regions on every async status change
+  (see "Keyboard navigation + aria-live" above). A manual screen-reader
+  pass (VoiceOver/NVDA) was not performed in this session — see Remaining
+  Work.
 - **Voice interface**: only the design/flag exists (Section 12 requires
   this to stay behind a disabled feature flag in Phase 1) — no speech
   recognition or synthesis code was written, matching the spec.
@@ -326,10 +375,9 @@ Mock providers make every code path exercisable without any of them.
 
 ## Remaining work
 
-- A manual screen-reader pass (automated axe-core coverage is done, in
-  CI); an automated keyboard-navigation traversal test and aria-live
-  regions for async status changes are still open (see "Strengthen
-  accessibility" in the task list).
+- A manual screen-reader pass (VoiceOver/NVDA) — automated axe-core and
+  keyboard-traversal coverage are both done, in CI, but neither checks
+  whether an announcement actually reads well out loud.
 - Fiverr has no public third-party OAuth/API to wire up — this is a
   platform limitation, not an implementation gap, and is documented as
   such throughout (README "Connecting Freelancer", this report's

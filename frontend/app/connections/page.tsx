@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { usePlaidLink } from "react-plaid-link";
 import { api, API_BASE_URL, ConnectionOut } from "@/lib/api";
+import { StatusRegion } from "@/components/StatusRegion";
 
 const CONNECT_OPTIONS = [
   { provider: "gmail", agentId: "email_agent", label: "Gmail", kind: "google" as const },
@@ -34,7 +35,11 @@ function PlaidConnectButton({ onDone }: { onDone: () => void }) {
       <button className="btn btn-primary" onClick={start}>
         Connect Investments (Plaid)
       </button>
-      {error && <div style={{ color: "var(--status-failed)", fontSize: 13, marginTop: 6 }}>{error}</div>}
+      {error && (
+        <div role="alert" aria-live="assertive" style={{ color: "var(--status-failed)", fontSize: 13, marginTop: 6 }}>
+          {error}
+        </div>
+      )}
       {linkToken && <PlaidLinkLauncher linkToken={linkToken} onDone={onDone} />}
     </>
   );
@@ -70,6 +75,7 @@ function ConnectionsPageInner() {
   const searchParams = useSearchParams();
   const connected = searchParams.get("connected");
   const error = searchParams.get("error");
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
 
   function load() {
     api.get<ConnectionOut[]>("/connections").then(setConnections).catch(() => setConnections([]));
@@ -77,8 +83,11 @@ function ConnectionsPageInner() {
 
   useEffect(load, []);
 
-  async function act(id: string, action: "pause" | "reauthorize" | "revoke") {
+  const ACTION_LABELS: Record<string, string> = { pause: "paused", reauthorize: "reauthorized", revoke: "revoked" };
+
+  async function act(id: string, action: "pause" | "reauthorize" | "revoke", provider: string) {
     await api.post(`/connections/${id}/${action}`);
+    setActionMessage(`${provider} connection ${ACTION_LABELS[action]}.`);
     load();
   }
 
@@ -96,16 +105,12 @@ function ConnectionsPageInner() {
         </div>
       </div>
 
-      {connected && (
-        <div className="card" style={{ marginBottom: 16 }}>
-          Connected {connected.replace(/_/g, " ")}.
-        </div>
-      )}
-      {error && (
-        <div className="card" style={{ marginBottom: 16, borderColor: "var(--status-failed)" }}>
-          Couldn&apos;t connect: {error}
-        </div>
-      )}
+      <StatusRegion message={connected ? `Connected ${connected.replace(/_/g, " ")}.` : null} />
+      <StatusRegion
+        message={error ? `Couldn't connect: ${error}` : null}
+        tone="assertive"
+        style={{ borderColor: "var(--status-failed)" }}
+      />
 
       <h2 className="section-title">Connect a provider</h2>
       <div className="card" style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -132,6 +137,7 @@ function ConnectionsPageInner() {
       </div>
 
       <h2 className="section-title">Your connections</h2>
+      <StatusRegion message={actionMessage} />
       <div className="card">
         {connections && connections.length === 0 && <div className="empty-state">No connections yet.</div>}
         {connections?.map((c) => (
@@ -160,13 +166,13 @@ function ConnectionsPageInner() {
               </div>
             )}
             <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-              <button className="btn" onClick={() => act(c.id, "pause")}>
+              <button className="btn" onClick={() => act(c.id, "pause", c.provider)}>
                 Pause
               </button>
-              <button className="btn" onClick={() => act(c.id, "reauthorize")}>
+              <button className="btn" onClick={() => act(c.id, "reauthorize", c.provider)}>
                 Reauthorize
               </button>
-              <button className="btn btn-danger" onClick={() => act(c.id, "revoke")}>
+              <button className="btn btn-danger" onClick={() => act(c.id, "revoke", c.provider)}>
                 Revoke
               </button>
             </div>

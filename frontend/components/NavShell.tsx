@@ -26,6 +26,7 @@ export function NavShell({ children }: { children: React.ReactNode }) {
     return stored === "light" || stored === "dark" ? stored : null;
   });
   const [busy, setBusy] = useState(false);
+  const [pauseStatus, setPauseStatus] = useState<string | null>(null);
 
   // Synchronizes the DOM attribute with theme state (an external system,
   // not a state derivation) — the initial value itself is read lazily in
@@ -36,6 +37,16 @@ export function NavShell({ children }: { children: React.ReactNode }) {
     }
   }, [theme]);
 
+  function skipToContent(e: React.MouseEvent<HTMLAnchorElement>) {
+    // Chromium doesn't reliably move keyboard focus to a hash-navigation
+    // target on its own (Firefox does, inconsistently) — so the skip link
+    // would jump the visible viewport but leave focus behind in the nav,
+    // silently defeating the whole point of a skip link. Focusing it
+    // explicitly makes the behavior consistent everywhere.
+    e.preventDefault();
+    document.getElementById("main-content")?.focus();
+  }
+
   function toggleTheme() {
     const next = theme === "dark" ? "light" : "dark";
     setTheme(next);
@@ -45,12 +56,13 @@ export function NavShell({ children }: { children: React.ReactNode }) {
 
   async function pauseAllAgents() {
     setBusy(true);
+    setPauseStatus(null);
     try {
       // Phase 1: agent scheduling isn't wired to a standalone control yet;
       // pausing notifications is the safe, always-available lever exposed
       // today. See README for the roadmap on a dedicated agent-pause API.
       await api.post("/notifications/pause-all");
-      alert("All notifications paused. (Agent scheduling controls are tracked as follow-up work — see README.)");
+      setPauseStatus("All notifications paused. (Agent scheduling controls are tracked as follow-up work — see README.)");
     } finally {
       setBusy(false);
     }
@@ -58,7 +70,7 @@ export function NavShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="app-shell">
-      <a href="#main-content" className="skip-link">
+      <a href="#main-content" className="skip-link" onClick={skipToContent}>
         Skip to content
       </a>
       <nav className="sidebar" aria-label="Main navigation">
@@ -80,9 +92,17 @@ export function NavShell({ children }: { children: React.ReactNode }) {
           <button className="btn btn-danger" onClick={pauseAllAgents} disabled={busy}>
             Pause all notifications
           </button>
+          {pauseStatus && (
+            <div role="status" aria-live="polite" style={{ fontSize: 12, color: "var(--text-tertiary)" }}>
+              {pauseStatus}
+            </div>
+          )}
         </div>
       </nav>
-      <main className="main" id="main-content">
+      {/* tabIndex=-1: clicking the skip link only scrolls to a non-interactive
+          element unless it's programmatically focusable — this is what makes
+          the skip link actually move keyboard focus past the nav. */}
+      <main className="main" id="main-content" tabIndex={-1}>
         {children}
       </main>
     </div>

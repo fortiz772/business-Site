@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { api, ApprovalOut } from "@/lib/api";
+import { StatusRegion } from "@/components/StatusRegion";
 
 export default function ApprovalsPage() {
   const [approvals, setApprovals] = useState<ApprovalOut[] | null>(null);
   const [reauth, setReauth] = useState<Record<string, boolean>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [messageIsError, setMessageIsError] = useState(false);
 
   function load() {
     api.get<ApprovalOut[]>("/approvals?status=PENDING").then(setApprovals).catch(() => setApprovals([]));
@@ -18,11 +20,13 @@ export default function ApprovalsPage() {
   async function decide(id: string, approve: boolean) {
     setBusyId(id);
     setMessage(null);
+    setMessageIsError(false);
     try {
       await api.post(`/approvals/${id}/decide`, { approve, reauthenticated: !!reauth[id] });
       setMessage(approve ? "Approved." : "Rejected.");
       load();
     } catch (err) {
+      setMessageIsError(true);
       setMessage(
         `Could not record your decision${
           String(err).includes("reauthentication") ? " — this is a high-risk action and needs reauthentication first." : "."
@@ -45,7 +49,7 @@ export default function ApprovalsPage() {
         </div>
       </div>
 
-      {message && <div className="card" style={{ marginBottom: 16 }}>{message}</div>}
+      <StatusRegion message={message} tone={messageIsError ? "assertive" : "polite"} />
 
       <div className="card">
         {!approvals && <div className="empty-state">Loading…</div>}
