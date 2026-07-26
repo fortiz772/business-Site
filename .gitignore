@@ -1,0 +1,23 @@
+# Python
+backend/.venv/
+backend/data/
+backend/__pycache__/
+backend/**/__pycache__/
+*.pyc
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/test-results/
+frontend/playwright-report/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env*
+
+# OS
+.DS_Store
