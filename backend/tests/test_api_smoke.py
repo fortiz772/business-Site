@@ -97,3 +97,23 @@ def test_approval_high_risk_requires_reauth(client):
     r = client.post(f"/approvals/{approval_id}/decide", json={"approve": True, "reauthenticated": True})
     assert r.status_code == 200
     assert r.json()["status"] == "APPROVED"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/connections/google/authorize?agent_id=email_agent",
+        "/connections/linkedin/authorize",
+        "/connections/freelancer/authorize",
+    ],
+)
+def test_oauth_authorize_bounces_back_to_dashboard_on_error_instead_of_stranding_the_browser(client, path):
+    """A user clicks 'Connect X' inside the app, landing on this API
+    route directly (it's a real redirect, not a fetch call). If the
+    provider isn't enabled/configured yet, they must land back on the
+    dashboard's Connections page with a friendly ?error=, never on a bare
+    JSON error page hosted on the API's own origin."""
+    r = client.get(path, follow_redirects=False)
+    assert r.status_code in (302, 307)
+    location = r.headers["location"]
+    assert location.startswith("http://localhost:3000/connections?error=")

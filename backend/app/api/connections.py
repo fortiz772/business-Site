@@ -145,13 +145,18 @@ def google_authorize(
     """Redirects to Google's real consent screen. `agent_id` must be
     `email_agent` (Gmail) or `calendar_agent` (Calendar); `write=true`
     requests the send/events scope on top of the default read-only scope
-    (Section 13: write is opt-in, separate from the initial connect)."""
+    (Section 13: write is opt-in, separate from the initial connect).
+
+    If Google OAuth isn't enabled/configured yet, this bounces back to the
+    dashboard with `?error=` instead of stranding the browser on a raw
+    JSON error page — the user clicked a link inside the app and should
+    land back inside the app, not on the API host."""
     from app.services.google_oauth import GoogleOAuthError, build_authorization_url
 
     try:
         url = build_authorization_url(user_id=user_id, agent_id=agent_id, write=write)
     except GoogleOAuthError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        return RedirectResponse(f"{get_settings().dashboard_base_url}/connections?error={exc}")
     return RedirectResponse(url)
 
 
@@ -235,13 +240,16 @@ def twilio_verify():
 def linkedin_authorize(write: bool = False, user_id: str = Depends(get_current_user_id)):
     """Redirects to LinkedIn's real consent screen. Read scopes only grant
     identity (openid/profile/email); `write=true` adds w_member_social so
-    the agent can post an approved update on the member's behalf."""
+    the agent can post an approved update on the member's behalf. Bounces
+    back to the dashboard with `?error=` if not enabled/configured yet,
+    same as the callback below, instead of stranding the browser on a raw
+    JSON error page."""
     from app.services.oauth2_generic import OAuth2Error, build_authorization_url
 
     try:
         url = build_authorization_url(provider="linkedin", user_id=user_id, agent_id="business_development_agent", write=write)
     except OAuth2Error as exc:
-        raise HTTPException(400, str(exc)) from exc
+        return RedirectResponse(f"{get_settings().dashboard_base_url}/connections?error={exc}")
     return RedirectResponse(url)
 
 
@@ -261,13 +269,16 @@ def linkedin_callback(code: str, state: str, db: Session = Depends(get_db)):
 def freelancer_authorize(write: bool = False, user_id: str = Depends(get_current_user_id)):
     """Redirects to Freelancer.com's real consent screen. Read scope lets
     the agent browse active projects (leads); `write=true` adds the
-    post_project scope needed to place a bid."""
+    post_project scope needed to place a bid. Bounces back to the
+    dashboard with `?error=` if not enabled/configured yet, same as the
+    callback below, instead of stranding the browser on a raw JSON error
+    page."""
     from app.services.oauth2_generic import OAuth2Error, build_authorization_url
 
     try:
         url = build_authorization_url(provider="freelancer", user_id=user_id, agent_id="business_development_agent", write=write)
     except OAuth2Error as exc:
-        raise HTTPException(400, str(exc)) from exc
+        return RedirectResponse(f"{get_settings().dashboard_base_url}/connections?error={exc}")
     return RedirectResponse(url)
 
 
