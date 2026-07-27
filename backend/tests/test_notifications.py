@@ -141,56 +141,69 @@ def test_security_alert_bypasses_routine_cap_but_still_rate_limited(db_session, 
 
 
 def test_failed_delivery_is_retried_safely(db_session, user_id, mock_providers):
-    _verified_destination(db_session, user_id)
-    task = _make_task(db_session, user_id)
-    event = _task_event(db_session, user_id, task.id)
-    notification_service.queue_deliveries(db_session, event)
+    # Frozen to a fixed daytime moment, with quiet hours pinned to UTC:
+    # these tests dispatch a NOTICE-severity event, which (unlike URGENT/
+    # SECURITY elsewhere in this file) is quiet-hours-gated. Left on the
+    # NotificationSettings default timezone (America/New_York), noon UTC is
+    # 7am Eastern — inside the default 21:00-08:00 quiet window — so without
+    # pinning timezone="UTC" this would intermittently get held instead of
+    # dispatched depending on the default's DST offset.
+    with freeze_time("2026-01-01 12:00:00"):
+        settings_service.update_settings(db_session, user_id=user_id, updates={"timezone": "UTC"})
+        _verified_destination(db_session, user_id)
+        task = _make_task(db_session, user_id)
+        event = _task_event(db_session, user_id, task.id)
+        notification_service.queue_deliveries(db_session, event)
 
-    mock_providers["email"].force_failure = True
-    notification_service.dispatch_due_deliveries(db_session, providers=mock_providers)
+        mock_providers["email"].force_failure = True
+        notification_service.dispatch_due_deliveries(db_session, providers=mock_providers)
 
-    from app.models.notification import NotificationDelivery
-    delivery = db_session.query(NotificationDelivery).filter_by(event_id=event.id, channel="EMAIL").one()
-    assert delivery.delivery_status == DeliveryStatus.QUEUED.value
-    assert delivery.retry_count == 1
-    assert delivery.next_attempt_at > datetime.utcnow()
+        from app.models.notification import NotificationDelivery
+        delivery = db_session.query(NotificationDelivery).filter_by(event_id=event.id, channel="EMAIL").one()
+        assert delivery.delivery_status == DeliveryStatus.QUEUED.value
+        assert delivery.retry_count == 1
+        assert delivery.next_attempt_at > datetime.utcnow()
 
 
 def test_dead_letter_item_is_visible(db_session, user_id, mock_providers):
-    _verified_destination(db_session, user_id)
-    task = _make_task(db_session, user_id)
-    event = _task_event(db_session, user_id, task.id)
-    notification_service.queue_deliveries(db_session, event)
+    with freeze_time("2026-01-01 12:00:00"):  # see comment in test_failed_delivery_is_retried_safely
+        settings_service.update_settings(db_session, user_id=user_id, updates={"timezone": "UTC"})
+        _verified_destination(db_session, user_id)
+        task = _make_task(db_session, user_id)
+        event = _task_event(db_session, user_id, task.id)
+        notification_service.queue_deliveries(db_session, event)
 
-    mock_providers["email"].force_failure = True
-    from app.models.notification import NotificationDelivery
-    delivery = db_session.query(NotificationDelivery).filter_by(event_id=event.id, channel="EMAIL").one()
-    delivery.max_retries = 1
-    db_session.flush()
+        mock_providers["email"].force_failure = True
+        from app.models.notification import NotificationDelivery
+        delivery = db_session.query(NotificationDelivery).filter_by(event_id=event.id, channel="EMAIL").one()
+        delivery.max_retries = 1
+        db_session.flush()
 
-    notification_service.dispatch_due_deliveries(db_session, providers=mock_providers)
-    db_session.refresh(delivery)
-    assert delivery.delivery_status == DeliveryStatus.DEAD_LETTER.value
+        notification_service.dispatch_due_deliveries(db_session, providers=mock_providers)
+        db_session.refresh(delivery)
+        assert delivery.delivery_status == DeliveryStatus.DEAD_LETTER.value
 
-    # "visible in admin UI" -> a query for dead-letter items finds it.
-    dead = db_session.query(NotificationDelivery).filter_by(delivery_status=DeliveryStatus.DEAD_LETTER.value).all()
-    assert delivery.id in [d.id for d in dead]
+        # "visible in admin UI" -> a query for dead-letter items finds it.
+        dead = db_session.query(NotificationDelivery).filter_by(delivery_status=DeliveryStatus.DEAD_LETTER.value).all()
+        assert delivery.id in [d.id for d in dead]
 
 
 def test_sensitive_information_is_redacted(db_session, user_id, mock_providers):
-    _verified_destination(db_session, user_id)
-    task = _make_task(db_session, user_id)
-    event = _task_event(
-        db_session, user_id, task.id, event_type="TASK_COMPLETED",
-        detailed_summary="Client SSN is 123-45-6789 and password hunter2", contains_sensitive_information=True,
-    )
-    notification_service.queue_deliveries(db_session, event)
-    notification_service.dispatch_due_deliveries(db_session, providers=mock_providers)
+    with freeze_time("2026-01-01 12:00:00"):  # see comment in test_failed_delivery_is_retried_safely
+        settings_service.update_settings(db_session, user_id=user_id, updates={"timezone": "UTC"})
+        _verified_destination(db_session, user_id)
+        task = _make_task(db_session, user_id)
+        event = _task_event(
+            db_session, user_id, task.id, event_type="TASK_COMPLETED",
+            detailed_summary="Client SSN is 123-45-6789 and password hunter2", contains_sensitive_information=True,
+        )
+        notification_service.queue_deliveries(db_session, event)
+        notification_service.dispatch_due_deliveries(db_session, providers=mock_providers)
 
-    sent = mock_providers["email"].sent
-    assert sent
-    assert "123-45-6789" not in sent[-1]["body_text"] or "hunter2" not in sent[-1]["body_text"]
-    assert "withheld" in sent[-1]["body_text"]
+        sent = mock_providers["email"].sent
+        assert sent
+        assert "123-45-6789" not in sent[-1]["body_text"] or "hunter2" not in sent[-1]["body_text"]
+        assert "withheld" in sent[-1]["body_text"]
 
 
 def test_security_alert_is_not_silently_dropped(db_session, user_id, mock_providers):
@@ -215,21 +228,23 @@ def test_test_notification_is_clearly_labeled(db_session, user_id, mock_provider
 
 
 def test_delivery_callback_updates_status(db_session, user_id, mock_providers):
-    _verified_destination(db_session, user_id)
-    task = _make_task(db_session, user_id)
-    event = _task_event(db_session, user_id, task.id)
-    notification_service.queue_deliveries(db_session, event)
-    notification_service.dispatch_due_deliveries(db_session, providers=mock_providers)
+    with freeze_time("2026-01-01 12:00:00"):  # see comment in test_failed_delivery_is_retried_safely
+        settings_service.update_settings(db_session, user_id=user_id, updates={"timezone": "UTC"})
+        _verified_destination(db_session, user_id)
+        task = _make_task(db_session, user_id)
+        event = _task_event(db_session, user_id, task.id)
+        notification_service.queue_deliveries(db_session, event)
+        notification_service.dispatch_due_deliveries(db_session, providers=mock_providers)
 
-    from app.models.notification import NotificationDelivery
-    delivery = db_session.query(NotificationDelivery).filter_by(event_id=event.id, channel="EMAIL").one()
-    assert delivery.provider_message_id is not None
+        from app.models.notification import NotificationDelivery
+        delivery = db_session.query(NotificationDelivery).filter_by(event_id=event.id, channel="EMAIL").one()
+        assert delivery.provider_message_id is not None
 
-    updated = notification_service.record_delivery_callback(
-        db_session, provider_message_id=delivery.provider_message_id, status="DELIVERED", receipt={"carrier_ack": True}
-    )
-    assert updated.delivery_status == "DELIVERED"
-    assert updated.provider_receipt.get("carrier_ack") is True
+        updated = notification_service.record_delivery_callback(
+            db_session, provider_message_id=delivery.provider_message_id, status="DELIVERED", receipt={"carrier_ack": True}
+        )
+        assert updated.delivery_status == "DELIVERED"
+        assert updated.provider_receipt.get("carrier_ack") is True
 
 
 def test_revoked_destination_cannot_receive_messages(db_session, user_id, mock_providers):
