@@ -119,3 +119,34 @@ export interface DestinationOut {
   status: string;
   is_paused: boolean;
 }
+
+export interface PortfolioHolding {
+  account_name: string | null;
+  ticker: string | null;
+  security_name: string | null;
+  quantity: number;
+  institution_value: number | null;
+  institution_price: number | null;
+}
+
+export interface PortfolioSummary {
+  connected: boolean;
+  holdings: PortfolioHolding[];
+  total_value_usd?: number;
+  source?: string;
+  as_of?: string;
+  message?: string;
+}
+
+export interface ProposeTradeResult {
+  status: string;
+  approval_id: string;
+  dashboard_url: string;
+  payload: {
+    ticker: string;
+    side: string;
+    quantity: number;
+    order_type: string;
+    limit_price: number | null;
+  };
+}

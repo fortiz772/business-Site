@@ -10,6 +10,7 @@ const NAV_ITEMS = [
   { href: "/chief-of-staff", label: "Chief of Staff" },
   { href: "/agents", label: "Agents" },
   { href: "/projects", label: "Projects" },
+  { href: "/portfolio", label: "Portfolio" },
   { href: "/approvals", label: "Approvals" },
   { href: "/notifications", label: "Notifications" },
   { href: "/activity", label: "Activity" },
